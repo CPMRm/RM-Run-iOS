@@ -5,7 +5,7 @@ import Foundation
 @MainActor
 final class LiveActivityManager {
     static let shared = LiveActivityManager()
-    private var activity: Activity<RunActivityAttributes>?
+    private var activity: ActivityKit.Activity<RunActivityAttributes>?
     private var lastUpdate: Date = .distantPast
 
     private init() {}
@@ -21,7 +21,7 @@ final class LiveActivityManager {
             distanceKm: 0, elapsedSeconds: 0, paceSecondsPerKm: 0, cadence: 0, isPaused: false
         )
         do {
-            activity = try Activity.request(
+            activity = try ActivityKit.Activity.request(
                 attributes: attributes,
                 content: ActivityContent(state: state, staleDate: nil),
                 pushType: nil
