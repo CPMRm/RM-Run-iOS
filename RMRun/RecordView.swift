@@ -93,7 +93,7 @@ struct RecordView: View {
         switch tracker.phase {
         case .idle: return "準備就緒"
         case .countdown: return "即將開始"
-        case .recording: return "● 記錄中"
+        case .recording: return tracker.isSimulating ? "● 模擬記錄中" : "● 記錄中"
         case .paused: return "已暫停"
         case .autoPaused: return "自動暫停中（移動後自動繼續）"
         }
@@ -255,6 +255,21 @@ struct RecordView: View {
                     .shadow(color: Theme.orange.opacity(0.45), radius: 16, y: 6)
             }
             .buttonStyle(.plain)
+
+            Button {
+                applySettings()
+                tracker.startSimulation()
+            } label: {
+                Label("模擬跑步（室內測試）", systemImage: "play.circle")
+                    .font(.subheadline.bold())
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 13)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            Text("模擬模式用假 GPS 路線自動跑，可在家測記錄流程與鎖屏即時資訊")
+                .font(.caption).foregroundStyle(.secondary)
 
         case .recording, .autoPaused:
             HStack(spacing: 12) {

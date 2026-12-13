@@ -41,7 +41,7 @@ struct SettingsView: View {
                         }
                     }
                     Section("關於") {
-                        LabeledContent("版本", value: "1.0 (1)")
+                        LabeledContent("版本", value: "1.1 (2)")
                         Text("RM Run — 自己的跑步記錄與分析 App，不用訂閱會員。")
                             .font(.caption).foregroundStyle(.secondary)
                     }

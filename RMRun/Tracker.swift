@@ -24,6 +24,7 @@ final class Tracker: NSObject, ObservableObject {
     @Published var points: [RoutePoint] = []
     @Published var lastSplitPace: Double = 0
     @Published var restoredDraft = false
+    @Published var isSimulating = false
 
     var avgPace: Double { distance > 10 ? movingTime / (distance / 1000) : 0 }
     var currentKm: Int { Int(distance / 1000) }
@@ -44,6 +45,7 @@ final class Tracker: NSObject, ObservableObject {
     private var cadenceSamples: [Double] = []
     private var draftCounter = 0
     private var stepOffset = 0
+    private var simAngle: Double = 0
 
     // 設定（由 View 從 AppStorage 注入）
     var voiceEnabled = true
@@ -54,6 +56,7 @@ final class Tracker: NSObject, ObservableObject {
     override init() {
         super.init()
         manager.delegate = self
+        synth.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
         manager.distanceFilter = kCLDistanceFilterNone
         manager.activityType = .fitness
@@ -111,6 +114,7 @@ final class Tracker: NSObject, ObservableObject {
         manager.startUpdatingLocation()
         startPedometer()
         startTimer()
+        LiveActivityManager.shared.start(sport: sport)
         speak("開始\(sport.title)")
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
     }
@@ -131,6 +135,7 @@ final class Tracker: NSObject, ObservableObject {
     func pause() {
         guard phase == .recording || phase == .autoPaused else { return }
         phase = .paused
+        pushLiveActivity(force: true)
         speak("已暫停")
         saveDraft()
     }
@@ -140,6 +145,7 @@ final class Tracker: NSObject, ObservableObject {
         phase = .recording
         lastLocation = nil   // 避免暫停期間的位移被算進距離
         lastTick = Date()
+        pushLiveActivity(force: true)
         speak("繼續")
     }
 
@@ -184,6 +190,7 @@ final class Tracker: NSObject, ObservableObject {
     }
 
     private func defaultName() -> String {
+        if isSimulating { return "模擬跑步" }
         let hour = Calendar.current.component(.hour, from: startDate ?? Date())
         let period: String
         switch hour {
@@ -197,6 +204,8 @@ final class Tracker: NSObject, ObservableObject {
     }
 
     private func stopAll() {
+        isSimulating = false
+        LiveActivityManager.shared.end()
         timer?.invalidate()
         timer = nil
         manager.stopUpdatingLocation()
@@ -226,8 +235,63 @@ final class Tracker: NSObject, ObservableObject {
         lastTick = now
         if phase == .recording || phase == .autoPaused {
             elapsedTime += dt
-            if phase == .recording { movingTime += dt }
+            if phase == .recording {
+                movingTime += dt
+                if isSimulating { simulateStep(dt: dt) }
+            }
+            pushLiveActivity()
         }
+    }
+
+    private func pushLiveActivity(force: Bool = false) {
+        LiveActivityManager.shared.update(
+            distanceKm: distance / 1000,
+            elapsedSeconds: movingTime,
+            paceSecondsPerKm: currentPace > 0 ? currentPace : avgPace,
+            cadence: cadence,
+            isPaused: phase == .paused || phase == .autoPaused,
+            force: force
+        )
+    }
+
+    // MARK: - 模擬跑步（室內測試用假 GPS 路線）
+
+    func startSimulation() {
+        resetStats()
+        sport = .run
+        isSimulating = true
+        simAngle = 0
+        startDate = Date()
+        phase = .recording
+        lastTick = Date()
+        startTimer()
+        LiveActivityManager.shared.start(sport: sport)
+        speak("模擬跑步開始")
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+
+    private func simulateStep(dt: Double) {
+        // 繞台北 101 附近一個約 400 公尺半徑的圈，速度隨時間變化
+        let speed = 2.9 + 0.55 * sin(movingTime / 18)
+        let radius = 400.0
+        simAngle += speed * dt / radius
+        cadence = 170 + 6 * sin(movingTime / 9)
+        cadenceSamples.append(cadence)
+        steps += Int(cadence / 60 * dt)
+        let centerLat = 25.0330, centerLon = 121.5654
+        let lat = centerLat + sin(simAngle) * radius / 111_000
+        let lon = centerLon + cos(simAngle) * radius / (111_000 * cos(centerLat * .pi / 180))
+        let altitude = 25 + 12 * sin(simAngle * 2)
+        let location = CLLocation(
+            coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon),
+            altitude: altitude,
+            horizontalAccuracy: 5,
+            verticalAccuracy: 5,
+            course: 0,
+            speed: speed,
+            timestamp: Date()
+        )
+        handle(location)
     }
 
     private func startPedometer() {
@@ -316,6 +380,7 @@ final class Tracker: NSObject, ObservableObject {
         manager.startUpdatingLocation()
         startPedometer()
         startTimer()
+        LiveActivityManager.shared.start(sport: sport)
         resume()
     }
 }
@@ -347,6 +412,7 @@ extension Tracker: CLLocationManagerDelegate {
                     if slowSince == nil { slowSince = Date() }
                     if let since = slowSince, Date().timeIntervalSince(since) > 5 {
                         phase = .autoPaused
+                        pushLiveActivity(force: true)
                         speak("自動暫停")
                     }
                 } else {
@@ -356,6 +422,7 @@ extension Tracker: CLLocationManagerDelegate {
                 phase = .recording
                 lastLocation = nil
                 slowSince = nil
+                pushLiveActivity(force: true)
                 speak("繼續")
             }
         }
@@ -416,5 +483,14 @@ extension Tracker: CLLocationManagerDelegate {
 
         draftCounter += 1
         if draftCounter % 15 == 0 { saveDraft() }
+    }
+}
+
+
+extension Tracker: AVSpeechSynthesizerDelegate {
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer,
+                                       didFinish utterance: AVSpeechUtterance) {
+        // 播報結束後把音量還給音樂
+        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
     }
 }
